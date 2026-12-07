@@ -69,6 +69,25 @@ jobs:
         run: swift test --parallel
 
   # ===========================================================================
+  # Linux: the Swift toolchain from .hive/environment.yml (what Hive workers
+  # get), then scripts/linux/check.sh: lint, format, and the modules that need
+  # no Apple framework.
+  # ===========================================================================
+
+  linux-check:
+    name: Linux check
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the Hive environment
+        run: sudo env -i bash -e -o pipefail -c "$(yq '.setup' .hive/environment.yml)"
+
+      - name: Check
+        run: bash scripts/linux/check.sh
+
+  # ===========================================================================
   # Build and test the app on every platform's simulator.
   #
   # Each job generates the Xcode project with XcodeGen, then runs the module

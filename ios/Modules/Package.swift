@@ -90,6 +90,16 @@ let package = Package(
     swiftLanguageModes: [.v6],
 )
 
+// Linux (Hive workers, scripts/linux/check.sh) builds and tests only the modules that need no Apple
+// framework. `swift test` builds every test target in the package, so the Apple-only ones are left
+// out of the manifest there: AppFeature imports SwiftUI and Connectivity imports Network.
+#if os(Linux)
+    let appleOnly: Set = ["AppFeature", "AppFeatureTests", "Connectivity", "ConnectivityTests"]
+    package.targets.removeAll { appleOnly.contains($0.name) }
+    package.products.removeAll { appleOnly.contains($0.name) }
+    package.dependencies.removeAll { $0.url?.hasSuffix("/Alamofire") == true }
+#endif
+
 // Settings shared by every module. These match what the Xcode project enables for the app targets
 // (see ios/StarterApp/Configurations/Shared.xcconfig), so code behaves the same wherever it lives.
 for target in package.targets {

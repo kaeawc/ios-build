@@ -1,6 +1,8 @@
 import Foundation
 import GRDB
-import OSLog
+#if canImport(OSLog)
+    import OSLog
+#endif
 
 /// The app's SQLite database, built on GRDB.
 ///
@@ -60,7 +62,9 @@ extension AppDatabase {
         let path = folder.appending(path: "db.sqlite").path(percentEncoded: false)
 
         let pool = try DatabasePool(path: path, configuration: makeConfiguration())
-        logger.info("Opened database at \(path, privacy: .public)")
+        #if canImport(OSLog)
+            logger.info("Opened database at \(path, privacy: .public)")
+        #endif
         return try AppDatabase(pool)
     }
 
@@ -71,7 +75,7 @@ extension AppDatabase {
 
     private static func makeConfiguration() -> Configuration {
         var configuration = Configuration()
-        #if DEBUG
+        #if DEBUG && canImport(OSLog)
             configuration.prepareDatabase { db in
                 db.trace { logger.debug("\($0, privacy: .public)") }
             }
@@ -133,4 +137,7 @@ extension AppDatabase {
     }
 }
 
-private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Persistence", category: "Database")
+// OSLog is Apple-only; on Linux (where only the package tests run) the database logs nothing.
+#if canImport(OSLog)
+    private let logger = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Persistence", category: "Database")
+#endif

@@ -1,0 +1,119 @@
+# Hive cloud workers (Ubuntu 22.04 LTS, x86_64 or arm64): the Swift toolchain for Linux plus the
+# pinned SwiftLint and SwiftFormat, so `bash scripts/linux/check.sh` runs what Linux can.
+#
+# Hive runs `setup` as root with an empty environment under `bash -e -o pipefail` from the repo
+# root and snapshots /usr, /opt, /etc, /root, /home and /var/lib (never the checkout). A rebuild
+# runs on top of the previous snapshot, so every step is idempotent: each tool lives in a
+# versioned directory under /opt, is skipped when already there, and is linked into
+# /usr/local/bin so non-login shells find it.
+#
+# Bump versions here: SWIFTLINT_VERSION and SWIFTFORMAT_VERSION match mise.toml (with the release
+# assets' sha256, from `gh api repos/<owner>/<repo>/releases/tags/<tag>`); SWIFT_VERSION is at
+# least Package.swift's swift-tools-version.
+version: 1
+timeout: 45m
+setup: |
+  export HOME=/root
+  export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  export LANG=C.UTF-8
+  export DEBIAN_FRONTEND=noninteractive
+  set -u
+
+  SWIFT_VERSION=6.4.3
+  SWIFTLINT_VERSION=0.65.1
+  SWIFTFORMAT_VERSION=0.64.7
+
+  case "$(uname -m)" in
+    x86_64)
+      swift_platform=ubuntu2204
+      swift_suffix=ubuntu22.04
+      swiftlint_asset=swiftlint_linux_amd64.zip
+      swiftlint_sha=caeed6f4a679c35539ffaf124f6c4ab4a8416917f7d8796279dc52b74026059d
+      swiftformat_asset=swiftformat_linux.zip
+      swiftformat_bin=swiftformat_linux
+      swiftformat_sha=819aea026e1c630f46b234ed84481e56d9eb3cfe7024cd51b1af55169c8e13bb
+      ;;
+    aarch64)
+      swift_platform=ubuntu2204-aarch64
+      swift_suffix=ubuntu22.04-aarch64
+      swiftlint_asset=swiftlint_linux_arm64.zip
+      swiftlint_sha=9ffa52f478e6d8eb485d37d14715ffac90abc81c58f3370d598bf75be05605f8
+      swiftformat_asset=swiftformat_linux_aarch64.zip
+      swiftformat_bin=swiftformat_linux_aarch64
+      swiftformat_sha=f42267d050f863047f6a90a1e268dd90e2145ab6c81144c304afbdc438617efd
+      ;;
+    *)
+      echo "unsupported architecture: $(uname -m)" >&2
+      exit 1
+      ;;
+  esac
+
+  # The Swift toolchain's runtime dependencies for Ubuntu 22.04 (swift.org/install/linux), plus
+  # libsqlite3-dev for GRDB and the tools this script uses.
+  apt-get update -q
+  apt-get install -y -q --no-install-recommends \
+    binutils ca-certificates curl git gnupg2 libc6-dev libcurl4-openssl-dev libedit2 libgcc-11-dev \
+    libpython3-dev libsqlite3-0 libsqlite3-dev libstdc++-11-dev libxml2-dev libz3-dev pkg-config \
+    python3-lldb-13 tzdata unzip zlib1g-dev
+  apt-get clean
+  rm -rf /var/lib/apt/lists/*
+
+  work="$(mktemp -d)"
+  trap 'rm -rf "$work"' EXIT
+
+  # Swift: the swift.org tarball, verified against swift.org's signing keys.
+  if [[ ! -x "/opt/swift-$SWIFT_VERSION/usr/bin/swift" ]]; then
+    base="https://download.swift.org/swift-$SWIFT_VERSION-release/$swift_platform/swift-$SWIFT_VERSION-RELEASE"
+    tarball="swift-$SWIFT_VERSION-RELEASE-$swift_suffix.tar.gz"
+    curl -fsSL --retry 3 -o "$work/$tarball" "$base/$tarball"
+    curl -fsSL --retry 3 -o "$work/$tarball.sig" "$base/$tarball.sig"
+    curl -fsSL --retry 3 -o "$work/keys.asc" https://www.swift.org/keys/all-keys.asc
+    export GNUPGHOME="$work/gnupg"
+    mkdir -m 700 "$GNUPGHOME"
+    gpg --batch --quiet --import "$work/keys.asc"
+    gpg --batch --verify "$work/$tarball.sig" "$work/$tarball"
+    unset GNUPGHOME
+    mkdir -p "$work/swift"
+    tar -xzf "$work/$tarball" -C "$work/swift" --strip-components=1
+    rm -rf "/opt/swift-$SWIFT_VERSION"
+    mv "$work/swift" "/opt/swift-$SWIFT_VERSION"
+  fi
+  ln -sfn "/opt/swift-$SWIFT_VERSION" /opt/swift
+  for tool in /opt/swift/usr/bin/swift* /opt/swift/usr/bin/sourcekit-lsp; do
+    ln -sfn "/opt/swift/usr/bin/${tool##*/}" "/usr/local/bin/${tool##*/}"
+  done
+
+  # Downloads a release asset to $work and checks its sha256.
+  fetch() {
+    curl -fsSL --retry 3 -o "$work/$2" "$1/$2"
+    echo "$3  $work/$2" | sha256sum -c --quiet -
+  }
+
+  # SwiftLint: the static Linux build needs no Swift runtime; lint.sh prefers swiftlint-static.
+  if [[ ! -x "/opt/swiftlint-$SWIFTLINT_VERSION/swiftlint-static" ]]; then
+    fetch "https://github.com/realm/SwiftLint/releases/download/$SWIFTLINT_VERSION" "$swiftlint_asset" "$swiftlint_sha"
+    rm -rf "/opt/swiftlint-$SWIFTLINT_VERSION"
+    mkdir -p "$work/swiftlint"
+    unzip -q "$work/$swiftlint_asset" -d "$work/swiftlint"
+    chmod 755 "$work/swiftlint/swiftlint" "$work/swiftlint/swiftlint-static"
+    mv "$work/swiftlint" "/opt/swiftlint-$SWIFTLINT_VERSION"
+  fi
+  ln -sfn "/opt/swiftlint-$SWIFTLINT_VERSION/swiftlint-static" /usr/local/bin/swiftlint-static
+  ln -sfn "/opt/swiftlint-$SWIFTLINT_VERSION/swiftlint-static" /usr/local/bin/swiftlint
+
+  # SwiftFormat
+  if [[ ! -x "/opt/swiftformat-$SWIFTFORMAT_VERSION/swiftformat" ]]; then
+    fetch "https://github.com/nicklockwood/SwiftFormat/releases/download/$SWIFTFORMAT_VERSION" \
+      "$swiftformat_asset" "$swiftformat_sha"
+    rm -rf "/opt/swiftformat-$SWIFTFORMAT_VERSION"
+    mkdir -p "$work/swiftformat"
+    unzip -q "$work/$swiftformat_asset" -d "$work/swiftformat"
+    mv "$work/swiftformat/$swiftformat_bin" "$work/swiftformat/swiftformat"
+    chmod 755 "$work/swiftformat/swiftformat"
+    mv "$work/swiftformat" "/opt/swiftformat-$SWIFTFORMAT_VERSION"
+  fi
+  ln -sfn "/opt/swiftformat-$SWIFTFORMAT_VERSION/swiftformat" /usr/local/bin/swiftformat
+
+  swift --version
+  swiftlint version
+  swiftformat --version
