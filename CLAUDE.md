@@ -22,6 +22,12 @@ UNIT_TESTS_ONLY=true bash scripts/ios/test.sh tvOS    # skip UI tests
 (cd ios/Modules && swift test)                        # module tests on the Mac host, no simulator
 ```
 
+On Linux (Hive workers), `.hive/environment.yml` installs the Swift toolchain, SwiftLint and SwiftFormat
+(versions pinned there; keep the last two in step with mise.toml), and `bash scripts/linux/check.sh` runs
+what Linux can: SwiftLint, SwiftFormat, and `swift build`/`swift test` for `Persistence`. `AppFeature`
+(SwiftUI) and `Connectivity` (Network) are Apple-only, so Package.swift leaves them out on Linux; the
+`Linux check` CI job runs the same setup and script.
+
 ### Lint and format
 ```bash
 bash scripts/lint.sh    # everything CI's Lint job runs
@@ -55,6 +61,7 @@ bash scripts/format.sh  # SwiftFormat + SwiftLint --fix
 
 - **Lint** (ubuntu): `scripts/lint.sh` with mise-installed tools (`swiftlint-static` on Linux).
 - **Package tests** (macos-26): `swift test` in `ios/Modules`.
+- **Linux check** (ubuntu-22.04): `.hive/environment.yml`'s setup, then `scripts/linux/check.sh`.
 - **Test** matrix (macos-26, Xcode `XCODE_VERSION`): iOS, iPadOS, tvOS, visionOS, watchOS — generate project,
   `scripts/ios/test.sh <platform>`; iOS also builds Release. xcresult + crash logs uploaded on failure.
 - Renovate (`.github/renovate.json`) updates Package.swift, GitHub Actions and mise.toml. Xcode is bumped by hand.
